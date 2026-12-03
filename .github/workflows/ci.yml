@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - develop
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/master' }}
+
+env:
+  ADDON_PATH: volto-eea-kitkat
+  BACKEND_PROFILES: eea.kitkat:testing
+
+jobs:
+  volto-19:
+    name: Volto 19
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      VOLTO_VERSION: "19"
+      IMAGE: volto-eea-kitkat-frontend-19
+      NETWORK: ci-net-19
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build test image
+        id: build
+        run: |
+          docker build --pull \
+            --build-arg VOLTO_VERSION="${VOLTO_VERSION}" \
+            --build-arg ADDON_PATH="${ADDON_PATH}" \
+            -t "${IMAGE}" .
+
+      - name: ESLint
+        run: docker run --rm --entrypoint=make --workdir=/app "${IMAGE}" lint
+
+      - name: Stylelint
+        run: docker run --rm --entrypoint=make --workdir=/app "${IMAGE}" stylelint
+
+      - name: Prettier
+        run: docker run --rm --entrypoint=make --workdir=/app "${IMAGE}" prettier
+
+      - name: Unit tests
+        run: |
+          set +e
+          docker run --name unit-tests --entrypoint=make --workdir=/app "${IMAGE}" test-ci
+          status=$?
+          docker cp "unit-tests:/app/packages/${ADDON_PATH}/junit.xml" junit.xml 2>/dev/null || true
+          docker rm -f unit-tests >/dev/null 2>&1 || true
+          if [ "${status}" -ne 0 ] && [ -f junit.xml ]; then
+            cat junit.xml
+          fi
+          exit "${status}"
+
+      - name: Integration tests
+        id: integration
+        run: |
+          docker network create "${NETWORK}"
+          docker run --pull always -d \
+            --network "${NETWORK}" \
+            --name plone \
+            -e SITE=Plone \
+            -e PROFILES="${BACKEND_PROFILES}" \
+            eeacms/plone-backend
+          docker run -d \
+            --shm-size=4g \
+            --network "${NETWORK}" \
+            --name frontend \
+            -e RAZZLE_INTERNAL_API_PATH=http://plone:8080/Plone \
+            --entrypoint=make \
+            --workdir=/app \
+            "${IMAGE}" start-ci
+          docker exec --workdir=/app frontend make check-ci
+          timeout 180 bash -c 'until docker exec frontend node -e "fetch(process.env.RAZZLE_INTERNAL_API_PATH).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; do sleep 2; done'
+          timeout -s 9 1800 docker exec --workdir=/app frontend make cypress-ci
+
+      - name: Collect diagnostics and clean up
+        if: always() && (steps.integration.outcome == 'success' || steps.integration.outcome == 'failure')
+        run: |
+          mkdir -p cypress-artifacts
+          docker cp frontend:/app/cypress/screenshots cypress-artifacts/screenshots 2>/dev/null || true
+          docker cp frontend:/app/cypress/videos cypress-artifacts/videos 2>/dev/null || true
+          docker cp frontend:/app/cypress/reports cypress-artifacts/reports 2>/dev/null || true
+          if [ "${{ steps.integration.outcome }}" != "success" ]; then
+            echo "=== Frontend logs ==="
+            docker logs frontend 2>&1 || true
+            echo "=== Backend logs ==="
+            docker logs plone 2>&1 || true
+          fi
+          docker rm -f frontend plone >/dev/null 2>&1 || true
+          docker network rm "${NETWORK}" >/dev/null 2>&1 || true
+
+      - name: Upload Cypress artifacts
+        if: failure() && steps.integration.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cypress-artifacts-volto-19
+          path: cypress-artifacts
+          if-no-files-found: ignore
+
+  volto-18:
+    name: Volto 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      VOLTO_VERSION: "18"
+      IMAGE: volto-eea-kitkat-frontend-18
+      NETWORK: ci-net-18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build test image
+        id: build
+        run: |
+          docker build --pull \
+            --build-arg VOLTO_VERSION="${VOLTO_VERSION}" \
+            --build-arg ADDON_PATH="${ADDON_PATH}" \
+            -t "${IMAGE}" .
+
+      - name: Integration tests
+        id: integration
+        run: |
+          docker network create "${NETWORK}"
+          docker run --pull always -d \
+            --network "${NETWORK}" \
+            --name plone \
+            -e SITE=Plone \
+            -e PROFILES="${BACKEND_PROFILES}" \
+            eeacms/plone-backend
+          docker run -d \
+            --shm-size=4g \
+            --network "${NETWORK}" \
+            --name frontend \
+            -e RAZZLE_INTERNAL_API_PATH=http://plone:8080/Plone \
+            --entrypoint=make \
+            --workdir=/app \
+            "${IMAGE}" start-ci
+          docker exec --workdir=/app frontend make check-ci
+          timeout 180 bash -c 'until docker exec frontend node -e "fetch(process.env.RAZZLE_INTERNAL_API_PATH).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; do sleep 2; done'
+          timeout -s 9 1800 docker exec --workdir=/app frontend make cypress-ci
+
+      - name: Collect diagnostics and clean up
+        if: always() && (steps.integration.outcome == 'success' || steps.integration.outcome == 'failure')
+        run: |
+          mkdir -p cypress-artifacts
+          docker cp frontend:/app/cypress/screenshots cypress-artifacts/screenshots 2>/dev/null || true
+          docker cp frontend:/app/cypress/videos cypress-artifacts/videos 2>/dev/null || true
+          docker cp frontend:/app/cypress/reports cypress-artifacts/reports 2>/dev/null || true
+          if [ "${{ steps.integration.outcome }}" != "success" ]; then
+            echo "=== Frontend logs ==="
+            docker logs frontend 2>&1 || true
+            echo "=== Backend logs ==="
+            docker logs plone 2>&1 || true
+          fi
+          docker rm -f frontend plone >/dev/null 2>&1 || true
+          docker network rm "${NETWORK}" >/dev/null 2>&1 || true
+
+      - name: Upload Cypress artifacts
+        if: failure() && steps.integration.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cypress-artifacts-volto-18
+          path: cypress-artifacts
+          if-no-files-found: ignore

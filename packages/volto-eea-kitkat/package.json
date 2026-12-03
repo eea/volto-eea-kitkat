@@ -67,7 +67,7 @@
   ],
   "dependencies": {
     "@eeacms/countup": "4.0.3",
-    "@eeacms/volto-accordion-block": "14.0.0",
+    "@eeacms/volto-accordion-block": "14.1.0",
     "@eeacms/volto-anchors": "3.0.0",
     "@eeacms/volto-banner": "6.0.0",
     "@eeacms/volto-block-data-table": "3.0.0",
@@ -121,7 +121,7 @@
     "@eeacms/volto-description-block": "4.0.0",
     "@eeacms/volto-slate-label": "3.0.0",
     "@plone-collective/volto-sentry": "2.0.0",
-    "@eeacms/volto-accordion-block": "14.0.0",
+    "@eeacms/volto-accordion-block": "14.1.0",
     "@eeacms/volto-banner": "6.0.0",
     "@eeacms/volto-block-divider": "9.0.0",
     "@eeacms/volto-block-image-cards": "5.0.1",
